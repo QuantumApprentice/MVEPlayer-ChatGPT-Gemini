@@ -65,3 +65,42 @@ void VideoBuffer::getPaletteEntry(uint16_t index, uint8_t* r, uint8_t* g, uint8_
     }
 }
 
+// Sets the color index of a single pixel at (x, y) coordinates.
+void VideoBuffer::setPixel(uint16_t x, uint16_t y, uint8_t color_index) {
+    // Ensure coordinates are within bounds.
+    if (x < width && y < height) {
+        buffer[y * width + x] = color_index;
+    }
+}
+
+// Gets the color index of a single pixel at (x, y) coordinates.
+uint8_t VideoBuffer::getPixel(uint16_t x, uint16_t y) const {
+    // Ensure coordinates are within bounds.
+    if (x < width && y < height) {
+        return buffer[y * width + x];
+    }
+    return 0; // Return default color (e.g., black) for out-of-bounds access.
+}
+
+// Copies an 8x8 block of pixels from a source buffer to this buffer.
+void VideoBuffer::copyBlock(uint16_t dest_x, uint16_t dest_y,
+                           const VideoBuffer& src_buffer, uint16_t src_x, uint16_t src_y) {
+    // Iterate over the 8x8 block.
+    for (uint16_t y_offset = 0; y_offset < 8; ++y_offset) {
+        for (uint16_t x_offset = 0; x_offset < 8; ++x_offset) {
+            // Calculate source and destination pixel coordinates.
+            uint16_t current_src_x = src_x + x_offset;
+            uint16_t current_src_y = src_y + y_offset;
+            uint16_t current_dest_x = dest_x + x_offset;
+            uint16_t current_dest_y = dest_y + y_offset;
+
+            // Get pixel from source and set to destination, with boundary checks
+            // implicitly handled by getPixel/setPixel.
+            if (current_dest_x < width && current_dest_y < height &&
+                current_src_x < src_buffer.getWidth() && current_src_y < src_buffer.getHeight()) {
+                setPixel(current_dest_x, current_dest_y, src_buffer.getPixel(current_src_x, current_src_y));
+            }
+        }
+    }
+}
+

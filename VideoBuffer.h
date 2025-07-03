@@ -31,6 +31,23 @@ public:
     // r, g, b: Pointers to store the retrieved red, green, and blue components.
     void getPaletteEntry(uint16_t index, uint8_t* r, uint8_t* g, uint8_t* b) const;
 
+    // Sets the color index of a single pixel at (x, y) coordinates.
+    // x, y: Coordinates of the pixel.
+    // color_index: The 8-bit palette index to set.
+    void setPixel(uint16_t x, uint16_t y, uint8_t color_index);
+
+    // Gets the color index of a single pixel at (x, y) coordinates.
+    // x, y: Coordinates of the pixel.
+    // Returns the 8-bit palette index.
+    uint8_t getPixel(uint16_t x, uint16_t y) const;
+
+    // Copies an 8x8 block of pixels from a source buffer to this buffer.
+    // dest_x, dest_y: Top-left coordinates in this buffer where the block will be copied.
+    // src_buffer: The source VideoBuffer to copy from.
+    // src_x, src_y: Top-left coordinates in the source buffer to copy from.
+    void copyBlock(uint16_t dest_x, uint16_t dest_y,
+                   const VideoBuffer& src_buffer, uint16_t src_x, uint16_t src_y);
+
 private:
     uint16_t width;
     uint16_t height;

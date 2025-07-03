@@ -8,9 +8,14 @@
 // Global unique pointer to the VideoBuffer. This will hold the current video frame.
 std::unique_ptr<VideoBuffer> videoBuffer;
 
+// Global vector to store the video decoding map (from Opcode 0x0F).
+// This map dictates how 8x8 blocks in Opcode 0x11 are decoded.
+std::vector<uint8_t> videoDecodingMap;
+
 // Forward declarations for opcode handlers.
 void handleOpcode05(const MVEOpcode& op);
-void handleOpcode0C(const MVEOpcode& op); // New handler for palette data
+void handleOpcode0C(const MVEOpcode& op);
+void handleOpcode0F(const MVEOpcode& op); // New handler for decoding map
 
 int main(int argc, char** argv) {
     // Check if a filename was provided as a command-line argument.
@@ -56,6 +61,10 @@ int main(int argc, char** argv) {
                 // Opcode 0x0C: Set Palette
                 // This opcode loads color palette data.
                 handleOpcode0C(op);
+            } else if (op.type == 0x0F) {
+                // Opcode 0x0F: Set Decoding Map
+                // This opcode provides the map used for decoding video frames (0x11).
+                handleOpcode0F(op);
             }
             // Add more opcode handlers here as you implement them.
         }
@@ -137,12 +146,24 @@ void handleOpcode0C(const MVEOpcode& op) {
         // Set the palette entry in the VideoBuffer.
         // The index in the palette is pal_start + i.
         videoBuffer->setPaletteEntry(pal_start + i, r, g, b);
-
-        // Optional: print out some palette entries for debugging
-        // if (i < 5 || i > pal_count - 5) { // Print first/last few
-        //     std::cout << "    Palette[" << (pal_start + i) << "] = R:"
-        //               << (int)r << " G:" << (int)g << " B:" << (int)b << "\n";
-        // }
     }
+}
+
+// Handler for Opcode 0x0F: Set Decoding Map.
+// This function takes the opcode's data and stores it as the global videoDecodingMap.
+// This map is crucial for interpreting the pixel data in Opcode 0x11.
+void handleOpcode0F(const MVEOpcode& op) {
+    const auto& d = op.data;
+
+    if (d.empty()) {
+        std::cerr << "Invalid opcode 0x0F: data is empty.\n";
+        return;
+    }
+
+    // Copy the entire data payload of the opcode into the global videoDecodingMap.
+    videoDecodingMap = d;
+
+    std::cout << "  Video decoding map (Opcode 0x0F) loaded with "
+              << videoDecodingMap.size() << " bytes.\n";
 }
 
