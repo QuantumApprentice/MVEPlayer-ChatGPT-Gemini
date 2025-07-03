@@ -20,7 +20,11 @@ SDL_Window*   gWindow = nullptr;
 SDL_Renderer* gRenderer = nullptr;
 SDL_Texture*  gTexture = nullptr;
 
+// Global variable for frame timing.
+uint32_t g_frame_delay_ms = 33; // Default to ~30 FPS, will be updated by Opcode 0x02.
+
 // Forward declarations for opcode handlers.
+void handleOpcode02(const MVEOpcode& op);
 void handleOpcode05(const MVEOpcode& op);
 void handleOpcode0C(const MVEOpcode& op);
 void handleOpcode0F(const MVEOpcode& op);
@@ -69,7 +73,9 @@ int main(int argc, char** argv) {
                     << ", length: " << op.data.size() << "\n";
 
             // Handle different opcode types.
-            if (op.type == 0x05) {
+            if (op.type == 0x02) {
+                handleOpcode02(op);
+            } else if (op.type == 0x05) {
                 // Opcode 0x05: Initialize Video Buffer(s)
                 // This opcode sets up the dimensions of the video frame.
                 handleOpcode05(op);
@@ -146,6 +152,25 @@ int main(int argc, char** argv) {
     SDL_Quit();
 
     return 0; // Indicate successful execution.
+}
+
+// Handler for Opcode 0x02: Create Timer.
+// This function reads the desired frame rate (in ticks per second) and
+// calculates the corresponding delay in milliseconds between frames.
+void handleOpcode02(const MVEOpcode& op) {
+    const auto& d = op.data;
+    if (d.size() < 2) {
+        std::cerr << "Invalid opcode 0x02 (data too short).\n";
+        return;
+    }
+    // The frame rate is a 16-bit little-endian value.
+    uint16_t ticks_per_second = d[0] | (d[1] << 8);
+    if (ticks_per_second > 0) {
+        g_frame_delay_ms = 1000 / ticks_per_second;
+    } else {
+        g_frame_delay_ms = 33; // Default if rate is 0
+    }
+    std::cout << "  Frame rate set to " << ticks_per_second << " TPS (" << g_frame_delay_ms << " ms/frame).\n";
 }
 
 // Handler for Opcode 0x05: Initialize Video Buffer(s).
@@ -543,43 +568,71 @@ void handleOpcode11(const MVEOpcode& op) {
                     uint8_t P0 = data_stream[data_offset++];
                     uint8_t P1 = data_stream[data_offset++];
 
-                    if (P0 <= P1) { // 8 bytes of data (P2-P7 and B2-B7) for 4x4 quadrants
-                        if (data_offset + 8 > data_stream.size()) { // P2 P3 B2 B3 P4 P5 B4 B5 P6 P7 B6 B7
-                            std::cerr << "    Error: Opcode 0x11, type 0x08 (P0<=P1) data too short for 8 bytes.\n";
+                    auto draw_4x4_quadrant = [&](int qx, int qy, uint8_t pA, uint8_t pB, uint16_t pattern) {
+                        for (int i = 0; i < 16; ++i) {
+                            int x = i % 4;
+                            int y = i / 4;
+                            uint8_t color = ((pattern >> (15 - i)) & 0x01) ? pB : pA;
+                            videoBuffer->setPixel(pixel_x + qx * 4 + x, pixel_y + qy * 4 + y, color);
+                        }
+                    };
+
+                    if (P0 <= P1) { // 4 quadrants, each a 4x4 pattern
+                        if (data_offset + 14 > data_stream.size()) {
+                            std::cerr << "    Error: Opcode 0x11, type 0x08 (P0<=P1) data too short for 14 bytes.\n";
                             goto end_frame_decoding;
                         }
-                        // This case is complex. It involves 4 4x4 quadrants, each with 2 pixels and a 16-bit pattern.
-                        // The documentation lists: B0 B1, P2 P3 B2 B3, P4 P5 B4 B5, P6 P7 B6 B7
-                        // Total 2 + 4 + 4 + 4 = 14 bytes.
-                        // Let's assume B0 B1 are for TL, P2 P3 B2 B3 for BL, etc.
-                        // The documentation says:
-                        // P0 P1 and B0 B1 are used for the top-left corner,
-                        // P2 P3 B2 B3 for the bottom-left corner,
-                        // P4 P5 B4 B5 for the top-right,
-                        // P6 P7 B6 B7 for the bottom-right.
-                        // This implies 2 bytes for PxPy and 2 bytes for BxBy for each 4x4 quadrant.
-                        // Total 4 * (2 + 2) = 16 bytes. The documentation says 8 bytes. This is conflicting.
-                        // Let's re-read: "if P0 <= P1 then we get the following from the data stream:
-                        // B0 B1
-                        // P2 P3 B2 B3
-                        // P4 P5 B4 B5
-                        // P6 P7 B6 B7"
-                        // This is 2 + 4 + 4 + 4 = 14 bytes.
-                        // This means B0 B1 is a 16-bit pattern for TL. P2 P3 are colors for BL, B2 B3 is its pattern.
-                        // This is a very specific and complex structure.
-                        // For now, let's just consume the bytes and log. Proper implementation needs careful bitwise logic.
-                        data_offset += 8; // Placeholder: consume 8 bytes.
-                        std::cerr << "    Warning: Opcode 0x11, type 0x08 (P0<=P1) not fully implemented. Consuming 8 bytes.\n";
-                    } else { // 10 bytes of data (B0-B7, P2 P3, B4-B7) for halves
+                        uint16_t b01 = (data_stream[data_offset] << 8) | data_stream[data_offset+1]; data_offset += 2;
+                        uint8_t  p2  = data_stream[data_offset++];
+                        uint8_t  p3  = data_stream[data_offset++];
+                        uint16_t b23 = (data_stream[data_offset] << 8) | data_stream[data_offset+1]; data_offset += 2;
+                        uint8_t  p4  = data_stream[data_offset++];
+                        uint8_t  p5  = data_stream[data_offset++];
+                        uint16_t b45 = (data_stream[data_offset] << 8) | data_stream[data_offset+1]; data_offset += 2;
+                        uint8_t  p6  = data_stream[data_offset++];
+                        uint8_t  p7  = data_stream[data_offset++];
+                        uint16_t b67 = (data_stream[data_offset] << 8) | data_stream[data_offset+1]; data_offset += 2;
+
+                        draw_4x4_quadrant(0, 0, P0, P1, b01); // Top-left
+                        draw_4x4_quadrant(0, 1, p2, p3, b23); // Bottom-left
+                        draw_4x4_quadrant(1, 0, p4, p5, b45); // Top-right
+                        draw_4x4_quadrant(1, 1, p6, p7, b67); // Bottom-right
+                    } else { // Halves (horizontal or vertical)
                         if (data_offset + 10 > data_stream.size()) {
                             std::cerr << "    Error: Opcode 0x11, type 0x08 (P0>P1) data too short for 10 bytes.\n";
                             goto end_frame_decoding;
                         }
-                        // This involves horizontal or vertical split based on P2 <= P3.
-                        // This is also very complex.
-                        // For now, just consume the bytes.
-                        data_offset += 10; // Placeholder: consume 10 bytes.
-                        std::cerr << "    Warning: Opcode 0x11, type 0x08 (P0>P1) not fully implemented. Consuming 10 bytes.\n";
+                        uint8_t p2 = data_stream[data_offset++];
+                        uint8_t p3 = data_stream[data_offset++];
+                        if (p2 <= p3) { // Vertical halves
+                            uint32_t b0 = (data_stream[data_offset] << 24) | (data_stream[data_offset+1] << 16) | (data_stream[data_offset+2] << 8) | data_stream[data_offset+3]; data_offset += 4;
+                            uint32_t b1 = (data_stream[data_offset] << 24) | (data_stream[data_offset+1] << 16) | (data_stream[data_offset+2] << 8) | data_stream[data_offset+3]; data_offset += 4;
+                            for (int y = 0; y < 8; ++y) {
+                                for (int x = 0; x < 4; ++x) { // Left half
+                                    uint8_t color = ((b0 >> (31 - (y*4+x))) & 1) ? P1 : P0;
+                                    videoBuffer->setPixel(pixel_x + x, pixel_y + y, color);
+                                }
+                                for (int x = 0; x < 4; ++x) { // Right half
+                                    uint8_t color = ((b1 >> (31 - (y*4+x))) & 1) ? p3 : p2;
+                                    videoBuffer->setPixel(pixel_x + 4 + x, pixel_y + y, color);
+                                }
+                            }
+                        } else { // Horizontal halves
+                            uint32_t b0 = (data_stream[data_offset] << 24) | (data_stream[data_offset+1] << 16) | (data_stream[data_offset+2] << 8) | data_stream[data_offset+3]; data_offset += 4;
+                            uint32_t b1 = (data_stream[data_offset] << 24) | (data_stream[data_offset+1] << 16) | (data_stream[data_offset+2] << 8) | data_stream[data_offset+3]; data_offset += 4;
+                            for (int y = 0; y < 4; ++y) { // Top half
+                                for (int x = 0; x < 8; ++x) {
+                                    uint8_t color = ((b0 >> (31 - (y*8+x))) & 1) ? P1 : P0;
+                                    videoBuffer->setPixel(pixel_x + x, pixel_y + y, color);
+                                }
+                            }
+                            for (int y = 0; y < 4; ++y) { // Bottom half
+                                for (int x = 0; x < 8; ++x) {
+                                    uint8_t color = ((b1 >> (31 - (y*8+x))) & 1) ? p3 : p2;
+                                    videoBuffer->setPixel(pixel_x + x, pixel_y + 4 + y, color);
+                                }
+                            }
+                        }
                     }
                     break;
                 }
@@ -588,62 +641,162 @@ void handleOpcode11(const MVEOpcode& op) {
                         std::cerr << "    Error: Opcode 0x11, type 0x09 data too short for P0 P1 P2 P3.\n";
                         goto end_frame_decoding;
                     }
-                    uint8_t P0 = data_stream[data_offset++];
-                    uint8_t P1 = data_stream[data_offset++];
-                    uint8_t P2 = data_stream[data_offset++];
-                    uint8_t P3 = data_stream[data_offset++];
+                    uint8_t P[] = {
+                        data_stream[data_offset++],
+                        data_stream[data_offset++],
+                        data_stream[data_offset++],
+                        data_stream[data_offset++]
+                    };
 
-                    // This involves 4 different patterns based on P0/P1 and P2/P3 comparisons.
-                    // Each pattern type consumes a different number of bytes (16, 4, or 8 bytes).
-                    // For now, just consume a placeholder amount.
-                    if (P0 <= P1 && P2 <= P3) { // 16 bytes pattern (1x1 pixel, 2 bits per pixel)
+                    if (P[0] <= P[1] && P[2] <= P[3]) { // 16 bytes pattern (1x1 pixel, 2 bits per pixel)
                         if (data_offset + 16 > data_stream.size()) {
                             std::cerr << "    Error: Opcode 0x11, type 0x09 (1x1) data too short for 16 bytes.\n";
                             goto end_frame_decoding;
                         }
-                        data_offset += 16;
-                        std::cerr << "    Warning: Opcode 0x11, type 0x09 (1x1) not fully implemented. Consuming 16 bytes.\n";
-                    } else if (P0 <= P1 && P2 > P3) { // 4 bytes pattern (2x2 pixel, 2 bits per pixel)
+                        for (int i = 0; i < 16; ++i) {
+                            uint8_t pattern_byte = data_stream[data_offset++];
+                            for (int j = 0; j < 4; ++j) {
+                                int pixel_index = i * 4 + j;
+                                int x = pixel_index % 8;
+                                int y = pixel_index / 8;
+                                uint8_t color_index = (pattern_byte >> (6 - j * 2)) & 0x03;
+                                videoBuffer->setPixel(pixel_x + x, pixel_y + y, P[color_index]);
+                            }
+                        }
+                    } else if (P[0] <= P[1] && P[2] > P[3]) { // 4 bytes pattern (2x2 pixel regions)
                         if (data_offset + 4 > data_stream.size()) {
                             std::cerr << "    Error: Opcode 0x11, type 0x09 (2x2) data too short for 4 bytes.\n";
                             goto end_frame_decoding;
                         }
+                        uint32_t pattern = (uint32_t)(data_stream[data_offset] << 24) | (uint32_t)(data_stream[data_offset+1] << 16) | (uint32_t)(data_stream[data_offset+2] << 8) | (uint32_t)data_stream[data_offset+3];
                         data_offset += 4;
-                        std::cerr << "    Warning: Opcode 0x11, type 0x09 (2x2) not fully implemented. Consuming 4 bytes.\n";
-                    } else { // 8 bytes pattern (2x1 or 1x2 pixel, 2 bits per pixel)
+                        for (int i = 0; i < 16; ++i) { // 16 2x2 regions
+                            int x_block = i % 4;
+                            int y_block = i / 4;
+                            uint8_t color_index = (pattern >> (30 - i * 2)) & 0x03;
+                            uint8_t color = P[color_index];
+                            for (int y = 0; y < 2; ++y) {
+                                for (int x = 0; x < 2; ++x) {
+                                    videoBuffer->setPixel(pixel_x + x_block * 2 + x, pixel_y + y_block * 2 + y, color);
+                                }
+                            }
+                        }
+                    } else { // 8 bytes pattern (1x2 or 2x1 pixel regions)
                         if (data_offset + 8 > data_stream.size()) {
-                            std::cerr << "    Error: Opcode 0x11, type 0x09 (2x1/1x2) data too short for 8 bytes.\n";
+                            std::cerr << "    Error: Opcode 0x11, type 0x09 (1x2/2x1) data too short for 8 bytes.\n";
                             goto end_frame_decoding;
                         }
-                        data_offset += 8;
-                        std::cerr << "    Warning: Opcode 0x11, type 0x09 (2x1/1x2) not fully implemented. Consuming 8 bytes.\n";
+                        if (P[0] > P[1] && P[2] <= P[3]) { // Vertical 1x2 blocks
+                            for (int i = 0; i < 8; ++i) {
+                                uint8_t pattern_byte = data_stream[data_offset++];
+                                for (int j = 0; j < 4; ++j) { // 4 regions per byte
+                                    int region_index = i * 4 + j;
+                                    int x_region = region_index % 8;
+                                    int y_region = (region_index / 8) * 2;
+                                    uint8_t color_index = (pattern_byte >> (6 - j * 2)) & 0x03;
+                                    uint8_t color = P[color_index];
+                                    videoBuffer->setPixel(pixel_x + x_region, pixel_y + y_region, color);
+                                    videoBuffer->setPixel(pixel_x + x_region, pixel_y + y_region + 1, color);
+                                }
+                            }
+                        } else { // Horizontal 2x1 blocks (P0 > P1 && P2 > P3)
+                            for (int i = 0; i < 8; ++i) {
+                                uint8_t pattern_byte = data_stream[data_offset++];
+                                for (int j = 0; j < 4; ++j) {
+                                    int region_index = i * 4 + j;
+                                    int x_region = (region_index % 4) * 2;
+                                    int y_region = region_index / 4;
+                                    uint8_t color_index = (pattern_byte >> (6 - j * 2)) & 0x03;
+                                    uint8_t color = P[color_index];
+                                    videoBuffer->setPixel(pixel_x + x_region, pixel_y + y_region, color);
+                                    videoBuffer->setPixel(pixel_x + x_region + 1, pixel_y + y_region, color);
+                                }
+                            }
+                        }
                     }
                     break;
                 }
                 case 0xA: { // Encoding 0x0A: More complex patterned block (4 pixels, quadrants/halves)
                     if (data_offset + 4 > data_stream.size()) {
-                        std::cerr << "    Error: Opcode 0x11, type 0x0A data too short for P0 P1 P2 P3.\n";
+                        std::cerr << "    Error: Opcode 0x11, type 0x0A data too short for P0-P3.\n";
                         goto end_frame_decoding;
                     }
-                    uint8_t P0 = data_stream[data_offset++];
-                    uint8_t P1 = data_stream[data_offset++];
-                    uint8_t P2 = data_stream[data_offset++];
-                    uint8_t P3 = data_stream[data_offset++];
+                    uint8_t P[] = {
+                        data_stream[data_offset++], data_stream[data_offset++],
+                        data_stream[data_offset++], data_stream[data_offset++]
+                    };
 
-                    if (P0 <= P1) { // 16 bytes pattern for 4 quadrants
+                    auto read_le_u32 = [&](size_t& offset) {
+                        uint32_t val = data_stream[offset] | (data_stream[offset+1] << 8) | (data_stream[offset+2] << 16) | (data_stream[offset+3] << 24);
+                        offset += 4;
+                        return val;
+                    };
+                    auto read_le_u64 = [&](size_t& offset) {
+                        uint64_t val = 0;
+                        for(int i=0; i<8; ++i) val |= (uint64_t)data_stream[offset+i] << (i*8);
+                        offset += 8;
+                        return val;
+                    };
+
+                    auto draw_4x4_quadrant_4color = [&](int qx, int qy, const uint8_t* p, uint32_t pattern) {
+                        for (int i = 0; i < 16; ++i) {
+                            int x = i % 4;
+                            int y = i / 4;
+                            uint8_t color_index = (pattern >> (30 - i * 2)) & 0x03;
+                            videoBuffer->setPixel(pixel_x + qx * 4 + x, pixel_y + qy * 4 + y, p[color_index]);
+                        }
+                    };
+
+                    if (P[0] <= P[1]) { // 4 quadrants
                         if (data_offset + 16 > data_stream.size()) {
                             std::cerr << "    Error: Opcode 0x11, type 0x0A (P0<=P1) data too short for 16 bytes.\n";
                             goto end_frame_decoding;
                         }
-                        data_offset += 16;
-                        std::cerr << "    Warning: Opcode 0x11, type 0x0A (P0<=P1) not fully implemented. Consuming 16 bytes.\n";
-                    } else { // 16 bytes pattern for halves
+                        uint32_t b0 = read_le_u32(data_offset); // TL
+                        uint32_t b1 = read_le_u32(data_offset); // BL
+                        uint32_t b2 = read_le_u32(data_offset); // TR
+                        uint32_t b3 = read_le_u32(data_offset); // BR
+                        draw_4x4_quadrant_4color(0, 0, P, b0);
+                        draw_4x4_quadrant_4color(0, 1, P, b1);
+                        draw_4x4_quadrant_4color(1, 0, P, b2);
+                        draw_4x4_quadrant_4color(1, 1, P, b3);
+                    } else { // Halves
                         if (data_offset + 16 > data_stream.size()) {
                             std::cerr << "    Error: Opcode 0x11, type 0x0A (P0>P1) data too short for 16 bytes.\n";
                             goto end_frame_decoding;
                         }
-                        data_offset += 16;
-                        std::cerr << "    Warning: Opcode 0x11, type 0x0A (P0>P1) not fully implemented. Consuming 16 bytes.\n";
+                        uint64_t b0 = read_le_u64(data_offset);
+                        uint64_t b1 = read_le_u64(data_offset);
+
+                        if (P[2] <= P[3]) { // Vertical halves (left/right)
+                            for (int y = 0; y < 8; ++y) {
+                                for (int x = 0; x < 4; ++x) { // Left half (4x8)
+                                    int i = y * 4 + x;
+                                    uint8_t color_idx = (b0 >> (62 - i * 2)) & 0x03;
+                                    videoBuffer->setPixel(pixel_x + x, pixel_y + y, P[color_idx]);
+                                }
+                                for (int x = 0; x < 4; ++x) { // Right half (4x8)
+                                    int i = y * 4 + x;
+                                    uint8_t color_idx = (b1 >> (62 - i * 2)) & 0x03;
+                                    videoBuffer->setPixel(pixel_x + 4 + x, pixel_y + y, P[color_idx]);
+                                }
+                            }
+                        } else { // Horizontal halves (top/bottom)
+                             for (int y = 0; y < 4; ++y) {
+                                for (int x = 0; x < 8; ++x) { // Top half (8x4)
+                                    int i = y * 8 + x;
+                                    uint8_t color_idx = (b0 >> (62 - i * 2)) & 0x03;
+                                    videoBuffer->setPixel(pixel_x + x, pixel_y + y, P[color_idx]);
+                                }
+                            }
+                            for (int y = 0; y < 4; ++y) {
+                                for (int x = 0; x < 8; ++x) { // Bottom half (8x4)
+                                    int i = y * 8 + x;
+                                    uint8_t color_idx = (b1 >> (62 - i * 2)) & 0x03;
+                                    videoBuffer->setPixel(pixel_x + x, pixel_y + 4 + y, P[color_idx]);
+                                }
+                            }
+                        }
                     }
                     break;
                 }
@@ -681,6 +834,6 @@ end_frame_decoding:; // Label for goto statements
     SDL_RenderPresent(gRenderer);
 
     // Small delay to make frames visible
-    SDL_Delay(33); // Approximately 30 FPS
+    SDL_Delay(g_frame_delay_ms);
 }
 

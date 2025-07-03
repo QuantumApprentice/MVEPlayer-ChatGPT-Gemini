@@ -1,7 +1,7 @@
     chatgpt,    https://chatgpt.com/share/6864d8df-7e7c-800d-b3da-b98f198265d2
-3    gemini,
-2    ollama,    (openwebui?)    https://ollama.com/     openwebui?
+3    gemini,    https://g.co/gemini/share/9fb99b268789
 2    claude,
+2    ollama,    (openwebui?)    https://ollama.com/     openwebui?
 1    copilot.microsoft.com,
 1    grok,
 1    deepseek.com        //possibly dangerous?
