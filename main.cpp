@@ -187,8 +187,10 @@ void handleOpcode05(const MVEOpcode& op) {
 
     // Extract width (little-endian: d[0] is LSB, d[1] is MSB).
     uint16_t width  = d[0] | (d[1] << 8);
+    width *= 8;
     // Extract height (little-endian: d[2] is LSB, d[3] is MSB).
     uint16_t height = d[2] | (d[3] << 8);
+    height *= 8;
 
     std::cout << "  Video buffers initialized to: " << width << "x" << height << " pixels.\n";
 
@@ -411,87 +413,7 @@ void handleOpcode11(const MVEOpcode& op) {
                     // }
                     break;
                 }
-                case 0xE: { // Encoding 0x0E: Solid block (1 byte pixel data).
-                    if (data_offset + 1 > data_stream.size()) {
-                        std::cerr << "    Error: Opcode 0x11, type 0x0E data too short.\n";
-                        goto end_frame_decoding;
-                    }
-                    uint8_t P0 = data_stream[data_offset++];
-                    for (uint16_t y = 0; y < 8; ++y) {
-                        for (uint16_t x = 0; x < 8; ++x) {
-                            videoBuffer->setPixel(pixel_x + x, pixel_y + y, P0);
-                        }
-                    }
-                    break;
-                }
-                case 0xF: { // Encoding 0x0F: Dithered block (checkerboard, 2 bytes pixel data).
-                    if (data_offset + 2 > data_stream.size()) {
-                        std::cerr << "    Error: Opcode 0x11, type 0x0F data too short.\n";
-                        goto end_frame_decoding;
-                    }
-                    uint8_t P0 = data_stream[data_offset++];
-                    uint8_t P1 = data_stream[data_offset++];
-                    for (uint16_t y = 0; y < 8; ++y) {
-                        for (uint16_t x = 0; x < 8; ++x) {
-                            // Checkerboard pattern: alternate P0 and P1
-                            if ((x + y) % 2 == 0) {
-                                videoBuffer->setPixel(pixel_x + x, pixel_y + y, P0);
-                            } else {
-                                videoBuffer->setPixel(pixel_x + x, pixel_y + y, P1);
-                            }
-                        }
-                    }
-                    break;
-                }
-                case 0xB: { // Encoding 0x0B: Raw 64 bytes pixel data (8x8 pixels)
-                    if (data_offset + 64 > data_stream.size()) {
-                        std::cerr << "    Error: Opcode 0x11, type 0x0B data too short.\n";
-                        goto end_frame_decoding;
-                    }
-                    for (uint16_t y = 0; y < 8; ++y) {
-                        for (uint16_t x = 0; x < 8; ++x) {
-                            videoBuffer->setPixel(pixel_x + x, pixel_y + y, data_stream[data_offset++]);
-                        }
-                    }
-                    break;
-                }
-                case 0xC: { // Encoding 0x0C: Raw 16 bytes (2x2 blocks) pixel data
-                    if (data_offset + 16 > data_stream.size()) {
-                        std::cerr << "    Error: Opcode 0x11, type 0x0C data too short.\n";
-                        goto end_frame_decoding;
-                    }
-                    for (uint16_t y_block = 0; y_block < 4; ++y_block) { // 4 rows of 2x2 blocks
-                        for (uint16_t x_block = 0; x_block < 4; ++x_block) { // 4 columns of 2x2 blocks
-                            uint8_t color = data_stream[data_offset++];
-                            // Fill the 2x2 area
-                            videoBuffer->setPixel(pixel_x + x_block * 2,     pixel_y + y_block * 2,     color);
-                            videoBuffer->setPixel(pixel_x + x_block * 2 + 1, pixel_y + y_block * 2,     color);
-                            videoBuffer->setPixel(pixel_x + x_block * 2,     pixel_y + y_block * 2 + 1, color);
-                            videoBuffer->setPixel(pixel_x + x_block * 2 + 1, pixel_y + y_block * 2 + 1, color);
-                        }
-                    }
-                    break;
-                }
-                case 0xD: { // Encoding 0x0D: Raw 4 bytes (4x4 blocks) pixel data
-                    if (data_offset + 4 > data_stream.size()) {
-                        std::cerr << "    Error: Opcode 0x11, type 0x0D data too short.\n";
-                        goto end_frame_decoding;
-                    }
-                    for (uint16_t y_block = 0; y_block < 2; ++y_block) { // 2 rows of 4x4 blocks
-                        for (uint16_t x_block = 0; x_block < 2; ++x_block) { // 2 columns of 4x4 blocks
-                            uint8_t color = data_stream[data_offset++];
-                            // Fill the 4x4 area
-                            for (uint16_t y_pix = 0; y_pix < 4; ++y_pix) {
-                                for (uint16_t x_pix = 0; x_pix < 4; ++x_pix) {
-                                    videoBuffer->setPixel(pixel_x + x_block * 4 + x_pix,
-                                                          pixel_y + y_block * 4 + y_pix,
-                                                          color);
-                                }
-                            }
-                        }
-                    }
-                    break;
-                }
+
                 case 0x7: { // Encoding 0x7: Patterned block (2 pixels, 8 bytes or 2 bytes)
                     if (data_offset + 2 > data_stream.size()) {
                         std::cerr << "    Error: Opcode 0x11, type 0x07 data too short for P0 P1.\n";
@@ -800,6 +722,88 @@ void handleOpcode11(const MVEOpcode& op) {
                     }
                     break;
                 }
+                case 0xB: { // Encoding 0x0B: Raw 64 bytes pixel data (8x8 pixels)
+                    if (data_offset + 64 > data_stream.size()) {
+                        std::cerr << "    Error: Opcode 0x11, type 0x0B data too short.\n";
+                        goto end_frame_decoding;
+                    }
+                    for (uint16_t y = 0; y < 8; ++y) {
+                        for (uint16_t x = 0; x < 8; ++x) {
+                            videoBuffer->setPixel(pixel_x + x, pixel_y + y, data_stream[data_offset++]);
+                        }
+                    }
+                    break;
+                }
+                case 0xC: { // Encoding 0x0C: Raw 16 bytes (2x2 blocks) pixel data
+                    if (data_offset + 16 > data_stream.size()) {
+                        std::cerr << "    Error: Opcode 0x11, type 0x0C data too short.\n";
+                        goto end_frame_decoding;
+                    }
+                    for (uint16_t y_block = 0; y_block < 4; ++y_block) { // 4 rows of 2x2 blocks
+                        for (uint16_t x_block = 0; x_block < 4; ++x_block) { // 4 columns of 2x2 blocks
+                            uint8_t color = data_stream[data_offset++];
+                            // Fill the 2x2 area
+                            videoBuffer->setPixel(pixel_x + x_block * 2,     pixel_y + y_block * 2,     color);
+                            videoBuffer->setPixel(pixel_x + x_block * 2 + 1, pixel_y + y_block * 2,     color);
+                            videoBuffer->setPixel(pixel_x + x_block * 2,     pixel_y + y_block * 2 + 1, color);
+                            videoBuffer->setPixel(pixel_x + x_block * 2 + 1, pixel_y + y_block * 2 + 1, color);
+                        }
+                    }
+                    break;
+                }
+                case 0xD: { // Encoding 0x0D: Raw 4 bytes (4x4 blocks) pixel data
+                    if (data_offset + 4 > data_stream.size()) {
+                        std::cerr << "    Error: Opcode 0x11, type 0x0D data too short.\n";
+                        goto end_frame_decoding;
+                    }
+                    for (uint16_t y_block = 0; y_block < 2; ++y_block) { // 2 rows of 4x4 blocks
+                        for (uint16_t x_block = 0; x_block < 2; ++x_block) { // 2 columns of 4x4 blocks
+                            uint8_t color = data_stream[data_offset++];
+                            // Fill the 4x4 area
+                            for (uint16_t y_pix = 0; y_pix < 4; ++y_pix) {
+                                for (uint16_t x_pix = 0; x_pix < 4; ++x_pix) {
+                                    videoBuffer->setPixel(pixel_x + x_block * 4 + x_pix,
+                                                          pixel_y + y_block * 4 + y_pix,
+                                                          color);
+                                }
+                            }
+                        }
+                    }
+                    break;
+                }
+                case 0xE: { // Encoding 0x0E: Solid block (1 byte pixel data).
+                    if (data_offset + 1 > data_stream.size()) {
+                        std::cerr << "    Error: Opcode 0x11, type 0x0E data too short.\n";
+                        goto end_frame_decoding;
+                    }
+                    uint8_t P0 = data_stream[data_offset++];
+                    for (uint16_t y = 0; y < 8; ++y) {
+                        for (uint16_t x = 0; x < 8; ++x) {
+                            videoBuffer->setPixel(pixel_x + x, pixel_y + y, P0);
+                        }
+                    }
+                    break;
+                }
+                case 0xF: { // Encoding 0x0F: Dithered block (checkerboard, 2 bytes pixel data).
+                    if (data_offset + 2 > data_stream.size()) {
+                        std::cerr << "    Error: Opcode 0x11, type 0x0F data too short.\n";
+                        goto end_frame_decoding;
+                    }
+                    uint8_t P0 = data_stream[data_offset++];
+                    uint8_t P1 = data_stream[data_offset++];
+                    for (uint16_t y = 0; y < 8; ++y) {
+                        for (uint16_t x = 0; x < 8; ++x) {
+                            // Checkerboard pattern: alternate P0 and P1
+                            if ((x + y) % 2 == 0) {
+                                videoBuffer->setPixel(pixel_x + x, pixel_y + y, P0);
+                            } else {
+                                videoBuffer->setPixel(pixel_x + x, pixel_y + y, P1);
+                            }
+                        }
+                    }
+                    break;
+                }
+
                 default:
                     std::cerr << "    Error: Unknown Opcode 0x11 encoding type 0x" << std::hex << (int)encoding_type << "\n";
                     break;
